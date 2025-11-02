@@ -16,7 +16,7 @@
 <header>
   <div class="brand">
     <div class="logo">M</div>
-    <h1>Mr_Y Player</h1>
+    <h1>Y_Player</h1>
   </div>
   </header>
   <header>
@@ -29,6 +29,7 @@
       <button class="nav-pill" data-target="liked">❤️ Aimées</button>
          <button class="btn" id="importBtn">📂 Dossier</button>
       <button class="nav-pill" data-target="settingsPage">⚙ Paramètres</button>
+        <button class="btn" id="saveOfflineBtn">💾 hors-ligne</button>
     </nav>
   </div>
 </header>
@@ -183,23 +184,8 @@
 
 
 
-<script>
 
 
-/* ====== Navigation desktop & top pills ====== */
-function showPanel(id){
-  document.querySelectorAll('.panel').forEach(p=>{ p.hidden = (p.id !== id); p.classList.toggle('active', p.id===id); });
-  document.querySelectorAll('.side-link, .nav-pill').forEach(el=>el.classList.toggle('active', el.dataset.target===id));
-}
-sideLinks.forEach(el=>el.addEventListener('click', ()=> showPanel(el.dataset.target)));
-topPills.forEach(el=>el.addEventListener('click', ()=> showPanel(el.dataset.target)));
-
-
-
-
-
-
-</script>
 
 
 
@@ -1278,6 +1264,9 @@ window.addEventListener('resize', () => {
 
 
   </script>
+  
+  <script src="app.js" defer></script>
+  
   </body>
   </html>
   

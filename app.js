@@ -1,82 +1,377 @@
-/* app.js for "Mr_Y Player" 
-   - Place this file next to your HTML and keep the HTML IDs/classes as in your template.
-   - Uses File System Access if available; IndexedDB for offline blobs.
-*/
 
-/* ====== Stateful data ====== */
-let localSongs = []; // {name,url,title,artist,cover,blobKey?, fileObj?}
-let playCounts = {};
-let recent = [];
-let playlists = {};
-let likedSongs = JSON.parse(localStorage.getItem('likedSongs') || '[]');
-let currentIdx = -1;
-let isShuffle = false;
-let isRepeat = false;
 
-/* ====== DOM refs (graceful) ====== */
-const songsGrid = document.getElementById('songsGrid');
-const importBtn = document.getElementById('importBtn');
-const saveOfflineBtn = document.getElementById('saveOfflineBtn');
-const miniBar = document.getElementById('miniBar');
-const audioEl = document.getElementById('audioEl');
-const miniTitle = document.getElementById('miniTitle');
-const miniArtist = document.getElementById('miniArtist');
-const miniCover = document.getElementById('miniCover');
-const miniPlay = document.getElementById('miniPlay');
-const miniPrev = document.getElementById('miniPrev');
-const miniNext = document.getElementById('miniNext');
-const openFull = document.getElementById('openFull');
 
-const playerModal = document.getElementById('playerModal');
-const pvArt = document.getElementById('pvArt');
-const pvTitle = document.getElementById('pvTitle');
-const pvArtist = document.getElementById('pvArtist');
-const pvSeek = document.getElementById('pvSeek');
-const pvCur = document.getElementById('pvCur');
-const pvDur = document.getElementById('pvDur');
-const pvPlay = document.getElementById('pvPlay');
-const pvPrev = document.getElementById('pvPrev');
-const pvNext = document.getElementById('pvNext');
-const pvClose = document.getElementById('pvClose');
-const pvCanvas = document.getElementById('pvCanvas');
 
-const searchInput = document.getElementById('searchInput');
-const sortSelect = document.getElementById('sortSelect');
-const shuffleCheckbox = document.getElementById('shuffle');
-const repeatCheckbox = document.getElementById('repeat');
-
-const likedList = document.getElementById('likedList') || null;
-const installBtn = document.getElementById('installBtn') || null;
-const themeBtn = document.getElementById('themeBtn') || null;
-const menuBtn = document.getElementById('menuBtn') || null;
-const sideNav = document.getElementById('sideNav') || null;
-const navItems = document.querySelectorAll('nav.side .nav-item') || [];
-
-/* ====== Install prompt handling ====== */
-let deferredPrompt = null;
-window.addEventListener('beforeinstallprompt', (e) => {
-  e.preventDefault();
-  deferredPrompt = e;
-  if (installBtn) installBtn.style.display = 'inline-flex';
-});
-if (installBtn) {
-  installBtn.addEventListener('click', async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    installBtn.style.display = 'none';
-  });
+/* ====== Navigation desktop & top pills ====== */
+function showPanel(id){
+  document.querySelectorAll('.panel').forEach(p=>{ p.hidden = (p.id !== id); p.classList.toggle('active', p.id===id); });
+  document.querySelectorAll('.side-link, .nav-pill').forEach(el=>el.classList.toggle('active', el.dataset.target===id));
 }
+sideLinks.forEach(el=>el.addEventListener('click', ()=> showPanel(el.dataset.target)));
+topPills.forEach(el=>el.addEventListener('click', ()=> showPanel(el.dataset.target)));
 
-/* ====== Theme cycle (safe) ====== */
-const themes = ['theme1','theme2','theme3','theme4','theme5'];
-let currentTheme = 0;
-if (themeBtn) themeBtn.addEventListener('click', ()=>{
-  document.body.classList.remove(...themes);
-  currentTheme = (currentTheme + 1) % themes.length;
-  if(currentTheme !== 0) document.body.classList.add(themes[currentTheme]);
-});
+
+
+
+
+
+
+    /* app.js - Mr_Y Player
+     - Importer dossier (showDirectoryPicker)
+     - Lecture audio, visualizer, like, search, alpha-bar
+     - Essayez d'extraire la pochette via music-metadata-browser si la lib est fournie.
+  */
+  
+  /* ====== State ====== */
+  let localSongs = []; // {name,url,title,artist,cover,blobKey,fileObj,duration}
+  let playCounts = {};
+  let recent = [];
+  let playlists = {};
+  let likedSongs = JSON.parse(localStorage.getItem('likedSongs')||'[]');
+  let currentIdx = -1;
+  let isShuffle = false;
+  let isRepeat = false;
+  
+  /* ====== Refs ====== */
+  const songsGrid = document.getElementById('songsGrid');
+  const importBtn = document.getElementById('importBtn');
+  const saveOfflineBtn = document.getElementById('saveOfflineBtn');
+  const miniBar = document.getElementById('miniBar');
+  const audioEl = document.getElementById('audioEl');
+  const miniTitle = document.getElementById('miniTitle');
+  const miniArtist = document.getElementById('miniArtist');
+  const miniCover = document.getElementById('miniCover');
+  const miniPlay = document.getElementById('miniPlay');
+  const miniPrev = document.getElementById('miniPrev');
+  const miniNext = document.getElementById('miniNext');
+  const openFull = document.getElementById('openFull');
+  
+  const playerModal = document.getElementById('playerModal');
+  const pvArt = document.getElementById('pvArt');
+  const pvTitle = document.getElementById('pvTitle');
+  const pvArtist = document.getElementById('pvArtist');
+  const pvSeek = document.getElementById('pvSeek');
+  const pvCur = document.getElementById('pvCur');
+  const pvDur = document.getElementById('pvDur');
+  const pvPlay = document.getElementById('pvPlay');
+  const pvPrev = document.getElementById('pvPrev');
+  const pvNext = document.getElementById('pvNext');
+  const pvClose = document.getElementById('pvClose');
+  const pvCanvas = document.getElementById('pvCanvas');
+  
+  const searchInput = document.getElementById('searchInput');
+  const clearSearch = document.getElementById('clearSearch');
+  const sortSelect = document.getElementById('sortSelect');
+  const shuffleCheckbox = document.getElementById('shuffle');
+  const repeatCheckbox = document.getElementById('repeat');
+  
+  const sideLinks = document.querySelectorAll('.side-link');
+  const topPills = document.querySelectorAll('.nav-pill');
+  
+  /* ====== Utilities ====== */
+  function secs(n){ if(!isFinite(n)) return '0:00'; n=Math.floor(n); return Math.floor(n/60)+':'+String(n%60).padStart(2,'0'); }
+  function escapeHtml(s){ return (s||'').toString().replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  
+  /* ====== IndexedDB helpers for offline saving ====== */
+  const IDB_NAME='mry-music-store', IDB_STORE='files';
+  function openDb(){ return new Promise((res,rej)=>{ const r=indexedDB.open(IDB_NAME,1); r.onupgradeneeded=e=>{ const db=e.target.result; if(!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE); }; r.onsuccess=e=>res(e.target.result); r.onerror=e=>rej(e); });}
+  async function saveBlob(key,blob){ const db=await openDb(); return new Promise((res,rej)=>{ const tx=db.transaction(IDB_STORE,'readwrite'); tx.objectStore(IDB_STORE).put(blob,key); tx.oncomplete=()=>res(true); tx.onerror=e=>rej(e); });}
+  async function getBlob(key){ const db=await openDb(); return new Promise((res,rej)=>{ const tx=db.transaction(IDB_STORE,'readonly'); const req=tx.objectStore(IDB_STORE).get(key); req.onsuccess=e=>res(e.target.result); req.onerror=e=>rej(e); });}
+  
+  /* ====== Render songs (Lark-like) ====== */
+  function renderSongs(list = localSongs){
+    if(!songsGrid) return;
+    songsGrid.innerHTML = '';
+    list.forEach((s, idx) => {
+      const card = document.createElement('div'); card.className='card'; card.dataset.index = idx;
+      const cover = s.cover || ('data:image/svg+xml;utf8,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="100%" height="100%" fill="#111"/><text x="50%" y="50%" font-size="24" fill="#666" text-anchor="middle" dominant-baseline="middle">No cover</text></svg>`));
+      card.innerHTML = `
+        <div class="card-inner">
+          <img class="art" src="${cover}" alt="">
+          <div class="info">
+            <div class="title-row"><div class="title">${escapeHtml(s.title||s.name)}</div><div class="duration">${s.duration?secs(s.duration):''}</div></div>
+            <div class="meta">${escapeHtml(s.artist||'Inconnu')}</div>
+            <div class="card-actions">
+              <div>
+                <button class="btn play-btn" data-idx="${idx}">▶️</button>
+              </div>
+              <div style="flex:1;text-align:right">
+                <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>`;
+      // events
+      card.querySelector('.play-btn')?.addEventListener('click', ev => { ev.stopPropagation(); openSong(Number(ev.currentTarget.dataset.idx)); });
+      card.addEventListener('click', ()=> openSong(idx));
+      songsGrid.appendChild(card);
+    });
+    attachAlphaData();
+    applyParallaxOnCards();
+    renderLiked();
+  }
+  
+  /* ====== Liked render ====== */
+  function renderLiked(){
+    const likedList = document.getElementById('likedList');
+    if(!likedList) return;
+    likedList.innerHTML = '';
+    likedSongs.forEach(name => {
+      const li = document.createElement('li');
+      li.innerHTML = `${escapeHtml(name)} <button class="btn small" onclick="playByName('${name}')">▶️</button>`;
+      likedList.appendChild(li);
+    });
+  }
+  
+  /* ====== Toggle like ====== */
+  function toggleLike(song){
+    const i = likedSongs.indexOf(song.name);
+    if(i>=0) likedSongs.splice(i,1); else likedSongs.push(song.name);
+    localStorage.setItem('likedSongs', JSON.stringify(likedSongs));
+    renderSongs();
+  }
+  
+  /* ====== Open / play song ====== */
+  async function openSong(idx){
+    if(idx<0 || idx>=localSongs.length) return;
+    currentIdx = idx;
+    const s = localSongs[idx];
+    // use blob if exists
+    if(s.blobKey){
+      try{ const b = await getBlob(s.blobKey); if(b) audioEl.src = URL.createObjectURL(b); else audioEl.src = s.url; } catch(e){ audioEl.src = s.url; }
+    } else audioEl.src = s.url;
+    // update UI
+    pvArt.src = s.cover || pvArt.src || '';
+    pvTitle.textContent = s.title || s.name;
+    pvArtist.textContent = s.artist || 'Inconnu';
+    miniCover.src = s.cover || pvArt.src || '';
+    miniTitle.textContent = s.title || s.name;
+    miniArtist.textContent = s.artist || 'Inconnu';
+    miniBar.style.display = 'flex';
+    playerModal.style.display = 'flex'; playerModal.setAttribute('aria-hidden','false');
+    try { await audioEl.play(); } catch(e) { /* user gesture required */ }
+    setupAudio();
+    // stats
+    playCounts[s.name] = (playCounts[s.name]||0)+1;
+    recent.unshift(s.name); recent = [...new Set(recent)].slice(0,30);
+    updateLists();
+  }
+  
+  /* ====== Audio context + visualizer safe ====== */
+  let audioCtx, srcNode, analyser, dataArr, rafId;
+  const pvCtx = pvCanvas ? pvCanvas.getContext('2d') : null;
+  function setupAudio(){
+    if(!pvCanvas || !pvCtx) return;
+    if(!audioCtx){
+      audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+      try{ srcNode = audioCtx.createMediaElementSource(audioEl); }catch(e){ srcNode = null; }
+      analyser = audioCtx.createAnalyser(); analyser.fftSize = 256;
+      dataArr = new Uint8Array(analyser.frequencyBinCount);
+      if(srcNode){ srcNode.connect(analyser); analyser.connect(audioCtx.destination); }
+      drawViz();
+    }
+  }
+  function drawViz(){
+    if(!pvCanvas || !pvCtx || !analyser) return;
+    rafId = requestAnimationFrame(drawViz);
+    analyser.getByteFrequencyData(dataArr);
+    const w = pvCanvas.clientWidth, h = pvCanvas.clientHeight;
+    pvCanvas.width = w * devicePixelRatio; pvCanvas.height = h * devicePixelRatio;
+    pvCtx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+    pvCtx.clearRect(0,0,w,h);
+    const bars = 48; const step = Math.floor(dataArr.length/bars);
+    let x=0; const barW = Math.max(2,(w/bars)-2);
+    for(let i=0;i<bars;i++){
+      const v = dataArr[i*step]; const H=(v/255)*h;
+      pvCtx.fillStyle = `rgba(${120+v/2},${80},${200 - v/3},0.95)`;
+      pvCtx.fillRect(x,h-H,barW,H);
+      x += barW + 2;
+    }
+  }
+  
+  /* seek UI */
+  audioEl.addEventListener('loadedmetadata', ()=>{ if(pvSeek) pvSeek.max = Math.floor(audioEl.duration)||0; if(pvDur) pvDur.textContent = secs(audioEl.duration); })
+  audioEl.addEventListener('timeupdate', ()=>{ if(pvSeek) pvSeek.value = Math.floor(audioEl.currentTime); if(pvCur) pvCur.textContent = secs(audioEl.currentTime); updateCardProgress(); })
+  if(pvSeek) pvSeek.addEventListener('input', ()=> audioEl.currentTime = Number(pvSeek.value||0));
+  function updateCardProgress(){
+    const cards = document.querySelectorAll('.card'); if(currentIdx<0 || !cards[currentIdx]) return;
+    const span = cards[currentIdx].querySelector('.progress-bar');
+    if(span && audioEl.duration) span.style.width = (audioEl.currentTime/audioEl.duration*100||0)+'%';
+  }
+  
+  /* controls wiring */
+  function togglePlay(){ if(audioEl.paused) audioEl.play(); else audioEl.pause(); }
+  pvPlay && pvPlay.addEventListener('click', togglePlay);
+  miniPlay && miniPlay.addEventListener('click', togglePlay);
+  pvPrev && pvPrev.addEventListener('click', ()=> prevSong());
+  pvNext && pvNext.addEventListener('click', ()=> nextSong());
+  miniPrev && miniPrev.addEventListener('click', ()=> prevSong());
+  miniNext && miniNext.addEventListener('click', ()=> nextSong());
+  pvClose && pvClose.addEventListener('click', ()=> { playerModal.style.display='none'; playerModal.setAttribute('aria-hidden','true'); });
+  
+  audioEl.addEventListener('play', ()=> { if(pvPlay) pvPlay.textContent='⏸️'; if(miniPlay) miniPlay.textContent='⏸️'; });
+  audioEl.addEventListener('pause', ()=> { if(pvPlay) pvPlay.textContent='▶️'; if(miniPlay) miniPlay.textContent='▶️'; });
+  
+  function nextSong(){
+    if(!localSongs.length) return;
+    if(isShuffle){ currentIdx = Math.floor(Math.random()*localSongs.length); openSong(currentIdx); return; }
+    if(currentIdx < localSongs.length-1) openSong(currentIdx+1); else if(isRepeat) openSong(0);
+  }
+  function prevSong(){ if(currentIdx>0) openSong(currentIdx-1); }
+  
+  /* when ended */
+  audioEl.addEventListener('ended', ()=> { if(isRepeat) openSong(currentIdx); else nextSong(); });
+  
+  /* ====== Navigation desktop & top pills ====== */
+  function showPanel(id){
+    document.querySelectorAll('.panel').forEach(p=>{ p.hidden = (p.id !== id); p.classList.toggle('active', p.id===id); });
+    document.querySelectorAll('.side-link, .nav-pill').forEach(el=>el.classList.toggle('active', el.dataset.target===id));
+  }
+  sideLinks.forEach(el=>el.addEventListener('click', ()=> showPanel(el.dataset.target)));
+  topPills.forEach(el=>el.addEventListener('click', ()=> showPanel(el.dataset.target)));
+  
+  /* ====== Import folder (uses File System API) ====== */
+  importBtn && importBtn.addEventListener('click', async ()=>{
+    if(!window.showDirectoryPicker) return alert('Sélection de dossier non supportée par ce navigateur.');
+    try{
+      const dir = await window.showDirectoryPicker();
+      localSongs = [];
+      for await (const entry of dir.values()){
+        if(entry.kind === 'file' && /\.(mp3|wav|ogg|m4a)$/i.test(entry.name)){
+          const file = await entry.getFile();
+          const url = URL.createObjectURL(file);
+          const title = entry.name.replace(/\.\w+$/,'');
+          // try extract metadata cover if library present (music-metadata-browser)
+          let cover = '';
+          let artist = '';
+          let duration = 0;
+          // If you include music-metadata-browser, uncomment the next block:
+          /*
+          try{
+            const buffer = await file.arrayBuffer();
+            const mm = await musicMetadata.parseBuffer(Buffer.from(buffer), file.type, {duration: true});
+            artist = (mm.common.artist || '');
+            if(mm.common.picture && mm.common.picture.length) {
+              const pic = mm.common.picture[0];
+              const blob = new Blob([pic.data], {type: pic.format});
+              cover = URL.createObjectURL(blob);
+            }
+            duration = mm.format.duration || 0;
+          }catch(e){ console.warn('meta read', e); }
+          */
+          // fallback: use file.name as title and no cover
+          localSongs.push({name: entry.name, url, title, artist, cover, blobKey:null, fileObj:file, duration});
+        }
+      }
+      renderSongs();
+    }catch(err){ console.warn(err); alert('Sélection annulée ou non supportée'); }
+  });
+  
+  /* Save offline all */
+  saveOfflineBtn && saveOfflineBtn.addEventListener('click', async ()=>{
+    if(!localSongs.length) return alert('Aucune chanson');
+    if(!confirm('Sauvegarder toutes les chansons pour lecture hors-ligne ?')) return;
+    for(const s of localSongs){
+      try{
+        if(s.fileObj) await saveBlob(s.name, s.fileObj);
+        else { const r = await fetch(s.url); await saveBlob(s.name, await r.blob()); }
+        s.blobKey = s.name;
+      }catch(e){ console.warn('save fail', e); }
+    }
+    alert('Sauvegarde terminée');
+  });
+  
+  /* ====== Search: filters and exact-play on click result ====== */
+  if(searchInput){
+    searchInput.addEventListener('input', ()=>{
+      const q = searchInput.value.trim().toLowerCase();
+      if(!q){ renderSongs(); return; }
+      const filtered = localSongs.filter(s => ((s.title||s.name).toLowerCase().includes(q) || (s.artist||'').toLowerCase().includes(q)));
+      renderSongs(filtered);
+    });
+    clearSearch && clearSearch.addEventListener('click', ()=>{ searchInput.value=''; renderSongs(); });
+  }
+  
+  /* ====== Sorting, shuffle, repeat ====== */
+  sortSelect && sortSelect.addEventListener('change', ()=>{
+    const v = sortSelect.value;
+    if(v==='alpha') localSongs.sort((a,b)=> (a.title||a.name).localeCompare(b.title||b.name));
+    else if(v==='plays') localSongs.sort((a,b)=> (playCounts[b.name]||0)-(playCounts[a.name]||0));
+    renderSongs();
+  });
+  shuffleCheckbox && shuffleCheckbox.addEventListener('change', ()=> isShuffle = shuffleCheckbox.checked);
+  repeatCheckbox && repeatCheckbox.addEventListener('change', ()=> isRepeat = repeatCheckbox.checked);
+  
+  /* ====== Update recent/popular lists ====== */
+  function updateLists(){
+    const recentEl = document.getElementById('recentList');
+    const popularEl = document.getElementById('popularList');
+    if(recentEl){ recentEl.innerHTML=''; recent.slice(0,20).forEach(name=>{ const li=document.createElement('li'); li.innerHTML = `${escapeHtml(name)} <button class="btn" onclick="playByName('${name}')">▶️</button>`; recentEl.appendChild(li); }); }
+    if(popularEl){ popularEl.innerHTML=''; const sorted = Object.entries(playCounts).sort((a,b)=>b[1]-a[1]).slice(0,20); sorted.forEach(([name,count])=>{ const li=document.createElement('li'); li.innerHTML = `${escapeHtml(name)} (${count}) <button class="btn" onclick="playByName('${name}')">▶️</button>`; popularEl.appendChild(li); }); }
+  }
+  window.playByName = function(name){ const idx = localSongs.findIndex(s=>s.name===name); if(idx>=0) openSong(idx); }
+  
+  /* ====== Alpha bar population & behavior ====== */
+  function attachAlphaData(){
+    const alpha = document.getElementById('alphaBar');
+    if(!alpha) return;
+    alpha.innerHTML = '';
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    letters.forEach(l => alpha.appendChild(Object.assign(document.createElement('span'), {textContent: l})));
+    // click handler
+    alpha.querySelectorAll('span').forEach(span=>{
+      span.addEventListener('click', ()=> {
+        const letter = span.textContent.trim().toLowerCase();
+        const cards = Array.from(document.querySelectorAll('#songsGrid .card'));
+        const target = cards.find(c => {
+          const title = (c.querySelector('.title')?.textContent||'').trim().toLowerCase();
+          return title && title.charAt(0) === letter;
+        });
+        if(target){ target.scrollIntoView({behavior:'smooth',block:'start'}); target.classList.add('flash-target'); setTimeout(()=>target.classList.remove('flash-target'),900); }
+        else { span.classList.add('alpha-empty'); setTimeout(()=>span.classList.remove('alpha-empty'),400); }
+      });
+    });
+  }
+  
+
+  /* ====== Init ====== */
+  (function init(){
+    renderSongs();
+    updateLists();
+    attachAlphaData();
+  
+    // header top pills initial wiring
+    topPills.forEach(p=> p.addEventListener('click', ()=> {
+      topPills.forEach(x=>x.classList.remove('active')); p.classList.add('active');
+    }));
+  
+    // theme toggle
+    const themeBtn = document.getElementById('themeBtn');
+    let themeIndex = 0;
+    if(themeBtn) themeBtn.addEventListener('click', ()=> {
+      document.body.classList.remove('theme2','theme3','theme4','theme5');
+      themeIndex = (themeIndex+1)%5;
+      if(themeIndex>0) document.body.classList.add('theme'+themeIndex);
+    });
+  
+    // show mini player when loaded song available
+    // (already controlled in openSong)
+  })();
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 /* ====== Background bubbles (canvas) ====== */
 (function setupBg(){
@@ -118,11 +413,6 @@ if (themeBtn) themeBtn.addEventListener('click', ()=>{
   resize(); init(); draw();
 })();
 
-/* ====== IndexedDB helpers ====== */
-const IDB_NAME = 'mry-music-store', IDB_STORE = 'files';
-function openDb(){ return new Promise((res,rej)=>{ const r = indexedDB.open(IDB_NAME,1); r.onupgradeneeded = e => { const db = e.target.result; if(!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE); }; r.onsuccess = e => res(e.target.result); r.onerror = e => rej(e); });}
-async function saveBlob(key, blob){ const db = await openDb(); return new Promise((res,rej)=>{ const tx = db.transaction(IDB_STORE,'readwrite'); tx.objectStore(IDB_STORE).put(blob,key); tx.oncomplete = ()=> res(true); tx.onerror = e => rej(e); });}
-async function getBlob(key){ const db = await openDb(); return new Promise((res,rej)=>{ const tx = db.transaction(IDB_STORE,'readonly'); const req = tx.objectStore(IDB_STORE).get(key); req.onsuccess = e => res(e.target.result); req.onerror = e => rej(e); });}
 
 /* ====== Render songs (Lark-like cards) ====== */
 function renderSongs(list = localSongs){
@@ -231,9 +521,6 @@ async function openSong(idx){
   }
 }
 
-/* ====== Audio context & visualizer ====== */
-let audioCtx, srcNode, analyser, dataArr, filterL, filterM, filterH, rafId;
-const pvCtx = pvCanvas ? pvCanvas.getContext('2d') : null;
 
 function setupAudio(){
   if(!pvCanvas || !pvCtx) return;
@@ -323,6 +610,17 @@ function nextSong(){
 function prevSong(){
   if(currentIdx>0) openSong(currentIdx-1);
 }
+
+
+
+
+
+
+
+
+
+
+
 
 /* end of track */
 audioEl.addEventListener('ended', ()=>{
